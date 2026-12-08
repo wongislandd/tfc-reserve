@@ -5,7 +5,7 @@ import FlexibleFields from "./flexible-fields";
 import SearchActivity, { type SearchEvent } from "./search-activity";
 import { appPath } from "./app-path";
 import { buildDayAvailability, queuedSlotTimes, slotIsPast, type SlotStatus } from "./slot-availability";
-import { sortScheduledBookings } from "./scheduled-bookings";
+import { sortScheduledBookings, visibleScheduledBookings } from "./scheduled-bookings";
 import { candidateTimes, clockMinutes, defaultFlexiblePreferences, newYorkDate, validateFlexiblePreferences, type FlexiblePreferences } from "./flexible-booking";
 
 type View = "book" | "reservations" | "scheduled" | "notifications";
@@ -26,7 +26,7 @@ type AmenityType = {
 type Amenity = { id: number; label: string; is_active: boolean };
 type Schedule = Record<string, Record<string, Record<string, SlotStatus>>>;
 type Reservation = { id: number; amenity_id?: number | string; amenity?: { id?: number | string; label?: string }; start_time: string; end_time: string; guests?: number; is_cancelled?: boolean };
-type Scheduled = { activity_log?: SearchEvent[]; next_check_at?: string | null; flexible_preferences?: FlexiblePreferences | null; monitor_state?: string | null; last_checked_at?: string | null; booked_start_time?: string | null; booked_end_time?: string | null; booked_amenity_label?: string | null; booking_intent?: unknown; id: string; booking_date: string; start_time: string; end_time: string; status: string; error_message?: string | null; amenity_type_id: number; amenity_id: number; amenity_label?: string | null; release_time?: string | null; held_reservation_id?: string | null; held_start_time?: string | null; held_end_time?: string | null; recurrence_group_id?: string | null; recurrence_frequency?: Exclude<Recurrence, "once"> | null; recurrence_occurrence_index?: number | null; recurrence_occurrence_count?: number | null };
+type Scheduled = { activity_log?: SearchEvent[]; attempted_at?: string | null; next_check_at?: string | null; flexible_preferences?: FlexiblePreferences | null; monitor_state?: string | null; last_checked_at?: string | null; booked_start_time?: string | null; booked_end_time?: string | null; booked_amenity_label?: string | null; booking_intent?: unknown; id: string; booking_date: string; start_time: string; end_time: string; status: string; error_message?: string | null; amenity_type_id: number; amenity_id: number; amenity_label?: string | null; release_time?: string | null; held_reservation_id?: string | null; held_start_time?: string | null; held_end_time?: string | null; recurrence_group_id?: string | null; recurrence_frequency?: Exclude<Recurrence, "once"> | null; recurrence_occurrence_index?: number | null; recurrence_occurrence_count?: number | null };
 
 const api = async (path: string, init?: RequestInit) => {
   const response = await fetch(appPath(`/api/reservations/${path}`), init);
@@ -565,6 +565,7 @@ function ReservationCard({ item, onCancel }: { item: Reservation; onCancel?: () 
 }
 
 function ScheduledView({ items, types, amenityLabels, loading, onUpdated, onCancel }: { items: Scheduled[]; types: AmenityType[]; amenityLabels: Record<string, string>; loading: boolean; onUpdated: () => Promise<void>; onCancel: (id: string, scope: "occurrence" | "series") => Promise<void> }) {
+  const visibleItems = visibleScheduledBookings(items);
   const typeLabels = Object.fromEntries(types.map((type) => [type.id, type.name]));
   const [editing, setEditing] = useState<Scheduled | null>(null);
   const [actionError, setActionError] = useState("");
@@ -578,7 +579,7 @@ function ScheduledView({ items, types, amenityLabels, loading, onUpdated, onCanc
     <div className="page-heading"><div><span className="section-label">Automation</span><h1>Scheduled bookings</h1></div><p>Upcoming auto-bookings and searches watching for openings.</p></div>
     {actionError && <div className="notice error" role="alert">{actionError}</div>}
     {editing && <MonitorEditor key={editing.id} item={editing} onClose={() => setEditing(null)} onSaved={async () => { setEditing(null); await onUpdated(); }} />}
-    {loading && !items.length ? <p>Loading…</p> : items.length ? <div className="reservation-grid">{sortScheduledBookings(items).map((item) => {
+    {loading && !items.length ? <p>Loading…</p> : visibleItems.length ? <div className="reservation-grid">{sortScheduledBookings(visibleItems).map((item) => {
       const date = new Date(`${item.booking_date}T12:00:00`);
       const amenityLabel = item.amenity_label || amenityLabels[amenityKey(item.amenity_type_id, item.amenity_id)] || typeLabels[item.amenity_type_id] || "Amenity reservation";
       return <article className="card reservation-card" key={item.id}>
