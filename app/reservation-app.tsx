@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import FlexibleFields from "./flexible-fields";
 import SearchActivity, { type SearchEvent } from "./search-activity";
 import { appPath } from "./app-path";
@@ -25,7 +25,7 @@ type AmenityType = {
 };
 type Amenity = { id: number; label: string; is_active: boolean };
 type Schedule = Record<string, Record<string, Record<string, SlotStatus>>>;
-type Reservation = { id: number; amenity?: { label?: string }; start_time: string; end_time: string; guests?: number; is_cancelled?: boolean };
+type Reservation = { id: number; amenity_id?: number | string; amenity?: { id?: number | string; label?: string }; start_time: string; end_time: string; guests?: number; is_cancelled?: boolean };
 type Scheduled = { activity_log?: SearchEvent[]; next_check_at?: string | null; flexible_preferences?: FlexiblePreferences | null; monitor_state?: string | null; last_checked_at?: string | null; booked_start_time?: string | null; booked_end_time?: string | null; booked_amenity_label?: string | null; booking_intent?: unknown; id: string; booking_date: string; start_time: string; end_time: string; status: string; error_message?: string | null; amenity_type_id: number; amenity_id: number; amenity_label?: string | null; release_time?: string | null; held_reservation_id?: string | null; held_start_time?: string | null; held_end_time?: string | null; recurrence_group_id?: string | null; recurrence_frequency?: Exclude<Recurrence, "once"> | null; recurrence_occurrence_index?: number | null; recurrence_occurrence_count?: number | null };
 
 const api = async (path: string, init?: RequestInit) => {
@@ -93,6 +93,23 @@ function prettyTime(value: string) {
 function minutes(value: string) { const [h, m] = value.split(":").map(Number); return h * 60 + m; }
 function plusThirty(value: string) { const total = minutes(value) + 30; return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`; }
 function amenityKey(typeId: number, amenityId: number) { return `${typeId}:${amenityId}`; }
+function ownedSlotKey(amenityId: number, date: string, time: string) { return `${amenityId}|${date}|${time}`; }
+function reservationSlotKeys(reservations: Reservation[], amenities: Amenity[]) {
+  const keys = new Set<string>();
+  for (const reservation of reservations) {
+    if (reservation.is_cancelled) continue;
+    const id = reservation.amenity_id ?? reservation.amenity?.id;
+    const amenity = amenities.find((item) => id != null ? String(item.id) === String(id) : item.label === reservation.amenity?.label);
+    if (!amenity) continue;
+    const end = new Date(reservation.end_time).getTime();
+    for (let cursor = new Date(reservation.start_time).getTime(); cursor < end; cursor += 30 * 60_000) {
+      const instant = new Date(cursor);
+      const time = instant.toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+      keys.add(ownedSlotKey(amenity.id, newYorkDate(instant), time));
+    }
+  }
+  return keys;
+}
 function shortAmenityLabel(label: string) {
   const trailingNumber = label.match(/(?:court|room|grill|cabana)?\s*#?(\d+)$/i)?.[1];
   return trailingNumber ? `Court ${trailingNumber}` : label;
@@ -263,7 +280,7 @@ function Dashboard({ displayName, onSignOut }: { displayName: string; onSignOut:
       <header className="topbar"><p>{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</p><button className="top-action" onClick={refresh}>Refresh</button></header>
       <div className="content">
         {message && <div className={`notice ${message.error ? "error" : ""}`} role="status">{message.text}</div>}
-        {view === "book" && <BookView types={types} scheduled={scheduled} loading={loading} onBooked={async (text) => { setMessage({ text }); await refresh(); }} />}
+        {view === "book" && <BookView types={types} upcoming={upcoming} scheduled={scheduled} loading={loading} onBooked={async (text) => { setMessage({ text }); await refresh(); }} />}
         {view === "reservations" && <ReservationsView upcoming={upcoming} past={past} loading={loading} onCancel={async (id) => { await api(`cancel?id=${id}`, { method: "POST" }); setMessage({ text: "Reservation cancelled." }); await refresh(); }} />}
         {view === "scheduled" && <ScheduledView items={scheduled} types={types} amenityLabels={amenityLabels} loading={loading} onUpdated={refresh} onCancel={async (id, scope) => { await api(`cancel-scheduled?id=${id}${scope === "series" ? "&scope=series" : ""}`, { method: "POST" }); setMessage({ text: scope === "series" ? "Remaining series bookings removed." : "Auto-booking removed." }); await refresh(); }} />}
       </div>
@@ -272,7 +289,7 @@ function Dashboard({ displayName, onSignOut }: { displayName: string; onSignOut:
   </div>;
 }
 
-function BookView({ types, scheduled, loading, onBooked }: { types: AmenityType[]; scheduled: Scheduled[]; loading: boolean; onBooked: (message: string) => Promise<void> }) {
+function BookView({ types, upcoming, scheduled, loading, onBooked }: { types: AmenityType[]; upcoming: Reservation[]; scheduled: Scheduled[]; loading: boolean; onBooked: (message: string) => Promise<void> }) {
   const now = new Date();
   const today = newYorkDate(now);
   const currentTime = now.toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -291,6 +308,16 @@ function BookView({ types, scheduled, loading, onBooked }: { types: AmenityType[
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const [justConfirmed, setJustConfirmed] = useState<{ key: string; expiresAt: number }[]>([]);
+  const confirmedKeys = useMemo(() => reservationSlotKeys(upcoming, amenities), [upcoming, amenities]);
+  const ownedKeys = new Set([...confirmedKeys, ...justConfirmed.filter((slot) => slot.expiresAt > now.getTime()).map((slot) => slot.key)]);
+  useEffect(() => {
+    if (!justConfirmed.length) return;
+    const delay = justConfirmed.some((slot) => confirmedKeys.has(slot.key)) ? 0 : Math.max(0, Math.min(...justConfirmed.map((slot) => slot.expiresAt)) - new Date().getTime());
+    const timer = window.setTimeout(() => setJustConfirmed((current) => current.filter((slot) => !confirmedKeys.has(slot.key) && slot.expiresAt > new Date().getTime())), delay);
+    return () => window.clearTimeout(timer);
+  }, [justConfirmed, confirmedKeys]);
+
   async function chooseType(next: AmenityType) {
     setType(next); setAmenity(null); setSlots([]); setFlexible(false); setError("");
     try { const [a, s] = await Promise.all([api(`club-amenities?type=${next.id}`), api(`schedule?type=${next.id}`)]); setAmenities(a || []); setAmenity((a || [])[0] || null); setSchedule(s.results || {}); }
@@ -308,11 +335,12 @@ function BookView({ types, scheduled, loading, onBooked }: { types: AmenityType[
         ? predictedSlots(amenitySchedule, value, type)
         : null;
       const day = buildDayAvailability(published, expected, value, today, currentTime);
+      const ownedTimes = [...ownedKeys].filter((key) => key.startsWith(`${option.id}|${value}|`)).map((key) => key.slice(-5));
       const queuedSlots = type ? queuedSlotTimes(scheduled, type.id, option.id, value) : [];
       return {
         ...day,
         queuedSlots,
-        daySlots: { ...Object.fromEntries(queuedSlots.map((time) => [time, {} as SlotStatus])), ...day.daySlots },
+        daySlots: { ...Object.fromEntries([...queuedSlots, ...ownedTimes].map((time) => [time, {} as SlotStatus])), ...day.daySlots },
       };
     });
     return { amenity: option, days };
@@ -322,6 +350,7 @@ function BookView({ types, scheduled, loading, onBooked }: { types: AmenityType[
   const prediction = selectedDay?.prediction || null;
   const selectionIncludesPrediction = slots.some((slot) => prediction?.slots.includes(slot));
   const selectionIncludesQueued = slots.some((slot) => selectedDay?.queuedSlots.includes(slot));
+  const selectionIncludesOwned = Boolean(amenity && slots.some((slot) => ownedKeys.has(ownedSlotKey(amenity.id, date, slot))));
   const autoBookDate = isOutsideBookingWindow(date) || selectionIncludesPrediction;
   const calendarTimes = Array.from(new Set(availabilityByAmenity.flatMap((item) => item.days.flatMap((day) => Object.keys(day.daySlots))))).sort();
   const maxLength = maxReservationMinutes(type?.max_reservation_length);
@@ -355,6 +384,7 @@ function BookView({ types, scheduled, loading, onBooked }: { types: AmenityType[
   }
   async function submit() {
     if (!type || !amenity || slots.length === 0) return;
+    if (selectionIncludesOwned) { setError("You already reserved this time."); return; }
     if (selectionIncludesQueued) { setError("This time is already queued for auto-booking."); return; }
     const submittedAt = new Date();
     const submittedTime = submittedAt.toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -377,6 +407,9 @@ function BookView({ types, scheduled, loading, onBooked }: { types: AmenityType[
       } else {
         const offset = nyOffset(date);
         await api("book", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ start_time: `${date}T${start}:00${offset}`, end_time: `${date}T${end}:00${offset}`, amenity_id: amenity.id, amenity_reservation_type: "TR", guests, is_text_amenity_reservation: false }) });
+        // shortcut: cover one minute of upstream lag; extend if Portico takes longer.
+        const expiresAt = new Date().getTime() + 60_000;
+        setJustConfirmed((current) => [...current, ...slots.map((time) => ({ key: ownedSlotKey(amenity.id, date, time), expiresAt }))]);
         await onBooked(`Reservation confirmed for ${amenity.label} on ${date}.`);
       }
       setSlots([]); setGuests(0); setRecurrence("once"); setOccurrenceCount(4); setFlexible(false);
@@ -401,13 +434,13 @@ function BookView({ types, scheduled, loading, onBooked }: { types: AmenityType[
                 <label className="jump-date" htmlFor="booking-date"><span>Jump to date</span><input id="booking-date" type="date" min={today} value={date} onChange={(event) => chooseDate(event.target.value)} /></label>
               </div>
             </div>
-            <div className="calendar-legend" aria-label="Availability legend"><span><i className="open" />Open</span><span><i className="selected" />Selected</span><span><i className="booked" />Booked</span><span><i className="queued" />Queued</span><span><i className="predicted" />Open · predicted</span><span><i className="unavailable" />Unavailable</span></div>
+            <div className="calendar-legend" aria-label="Availability legend"><span><i className="open" />Open</span><span><i className="selected" />Selected</span><span><i className="yours" />Yours</span><span><i className="booked" />Booked</span><span><i className="queued" />Queued</span><span><i className="predicted" />Open · predicted</span><span><i className="unavailable" />Unavailable</span></div>
             {calendarTimes.length ? <div className="week-calendar-scroll"><div className="week-calendar" role="grid" aria-label={`Availability for ${weekLabel(weekStart)}`}>
               <div className="calendar-corner" />
               {visibleDates.map((dayValue) => { const dayDate = new Date(`${dayValue}T12:00:00`); const predicted = availabilityByAmenity.some((item) => item.days.find((day) => day.value === dayValue)?.prediction); return <button type="button" key={dayValue} className={`calendar-day-header ${date === dayValue ? "active" : ""} ${dayValue === today ? "today" : ""} ${dayValue < today ? "past" : ""}`} onClick={() => chooseDate(dayValue)} disabled={dayValue < today}><span>{dayDate.toLocaleDateString("en-US", { weekday: "short" })}</span><strong>{dayDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })}</strong>{predicted ? <small>Auto</small> : null}</button>; })}
               {calendarTimes.map((time) => <div className="calendar-row" key={time}>
                 <div className="calendar-time">{prettyTime(time)}</div>
-                {visibleDates.map((dayValue) => <div className={`calendar-cell-group ${dayValue < today ? "past" : ""}`} key={`${dayValue}-${time}`}>{availabilityByAmenity.map((item) => { const day = item.days.find((candidate) => candidate.value === dayValue); const status = day?.daySlots[time]; const predictedSlot = Boolean(day?.prediction?.slots.includes(time)); const queued = Boolean(day?.queuedSlots.includes(time)); const booked = Boolean(status?.has_reservation); const past = slotIsPast(dayValue, time, status, today, currentTime); const unavailable = !status || past || queued || (!flexible && booked); const active = !queued && item.amenity.id === amenity?.id && dayValue === date && slots.includes(time); const label = `${item.amenity.label}, ${new Date(`${dayValue}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} at ${prettyTime(time)}`; const stateLabel = queued ? "Queued" : active ? "Selected" : booked ? (flexible ? "Watch" : "Booked") : past && status ? "Past" : status && !unavailable ? "Open" : "—"; const ariaState = queued ? ", queued for auto-booking" : booked ? ", booked" : past ? ", in the past" : unavailable ? ", unavailable" : predictedSlot ? ", open based on predicted hours" : ", available"; return <button type="button" key={item.amenity.id} className={`court-slot ${queued ? "queued" : ""} ${!status ? "closed" : ""} ${unavailable ? "unavailable" : ""} ${booked ? "booked" : ""} ${past ? "past" : ""} ${predictedSlot ? "predicted" : ""} ${active ? "active" : ""}`} disabled={unavailable} aria-label={`${label}${ariaState}`} onClick={() => chooseCalendarSlot(dayValue, time, item.amenity)}><strong>{shortAmenityLabel(item.amenity.label)}</strong><span>{stateLabel}</span></button>; })}</div>)}
+                {visibleDates.map((dayValue) => <div className={`calendar-cell-group ${dayValue < today ? "past" : ""}`} key={`${dayValue}-${time}`}>{availabilityByAmenity.map((item) => { const day = item.days.find((candidate) => candidate.value === dayValue); const status = day?.daySlots[time]; const predictedSlot = Boolean(day?.prediction?.slots.includes(time)); const queued = Boolean(day?.queuedSlots.includes(time)); const owned = ownedKeys.has(ownedSlotKey(item.amenity.id, dayValue, time)); const booked = owned || Boolean(status?.has_reservation); const past = slotIsPast(dayValue, time, status, today, currentTime); const unavailable = !status || past || queued || owned || (!flexible && booked); const active = !queued && !owned && item.amenity.id === amenity?.id && dayValue === date && slots.includes(time); const label = `${item.amenity.label}, ${new Date(`${dayValue}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} at ${prettyTime(time)}`; const stateLabel = queued ? "Queued" : owned ? "Yours" : active ? "Selected" : booked ? (flexible ? "Watch" : "Booked") : past && status ? "Past" : status && !unavailable ? "Open" : "—"; const ariaState = queued ? ", queued for auto-booking" : owned ? ", yours" : booked ? ", booked" : past ? ", in the past" : unavailable ? ", unavailable" : predictedSlot ? ", open based on predicted hours" : ", available"; return <button type="button" key={item.amenity.id} className={`court-slot ${queued ? "queued" : ""} ${owned ? "yours" : ""} ${!status ? "closed" : ""} ${unavailable ? "unavailable" : ""} ${booked ? "booked" : ""} ${past ? "past" : ""} ${predictedSlot ? "predicted" : ""} ${active ? "active" : ""}`} disabled={unavailable} aria-label={`${label}${ariaState}`} onClick={() => chooseCalendarSlot(dayValue, time, item.amenity)}><strong>{shortAmenityLabel(item.amenity.label)}</strong><span>{stateLabel}</span></button>; })}</div>)}
               </div>)}
             </div></div> : <div className="calendar-empty">No hours are available for this week. Try another week or choose a different amenity.</div>}
           </div>
@@ -426,7 +459,7 @@ function BookView({ types, scheduled, loading, onBooked }: { types: AmenityType[
           {selectionIncludesPrediction && prediction?.slots.length ? <div className="prediction-note wide"><strong>Unpublished time on {selectedDateLabel}</strong><span>Portico has not published this time yet. {prediction.note} We’ll queue it now and try automatically as the slot rolls out.</span></div> : null}
           {!flexible && (autoBookDate || recurrence !== "once") && slots.length > 1 && <div className="hold-note wide"><strong>First-slot hold</strong><span>For each date, we’ll reserve {prettyTime(slots[0])} as soon as it opens. When {prettyTime(slots[1])} opens, we’ll cancel that hold and immediately reserve the full {prettyTime(slots[0])}–{prettyTime(plusThirty(slots[1]))} range.</span></div>}
           {type.rules && <div className="form-rule wide"><span className="rule-check" aria-hidden="true">✓</span><span>The {type.name} reservation rules are accepted automatically when you book.</span></div>}
-          <div className="booking-summary wide"><div><small>Your selection</small><strong>{amenity?.label || "Choose a location"}{slots.length ? ` · ${new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${prettyTime(slots[0])}–${prettyTime(plusThirty(slots[slots.length - 1]))}` : ""}{recurrence !== "once" ? ` · ${recurrenceLabel(recurrence)} × ${occurrenceCount}` : ""}</strong></div><button className="primary-button" disabled={busy || !amenity || slots.length === 0 || selectionIncludesQueued} onClick={submit}>{busy ? "Saving…" : flexible ? "Start watching" : recurrence !== "once" ? "Queue series" : autoBookDate ? "Queue auto-book" : "Reserve now"}</button></div>
+          <div className="booking-summary wide"><div><small>Your selection</small><strong>{amenity?.label || "Choose a location"}{slots.length ? ` · ${new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${prettyTime(slots[0])}–${prettyTime(plusThirty(slots[slots.length - 1]))}` : ""}{recurrence !== "once" ? ` · ${recurrenceLabel(recurrence)} × ${occurrenceCount}` : ""}</strong></div><button className="primary-button" disabled={busy || !amenity || slots.length === 0 || selectionIncludesQueued || selectionIncludesOwned} onClick={submit}>{busy ? "Saving…" : flexible ? "Start watching" : recurrence !== "once" ? "Queue series" : autoBookDate ? "Queue auto-book" : "Reserve now"}</button></div>
         </div>}
       </div>
     </div>
