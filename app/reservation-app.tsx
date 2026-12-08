@@ -8,7 +8,7 @@ import { buildDayAvailability, queuedSlotTimes, slotIsPast, type SlotStatus } fr
 import { sortScheduledBookings } from "./scheduled-bookings";
 import { candidateTimes, clockMinutes, defaultFlexiblePreferences, newYorkDate, validateFlexiblePreferences, type FlexiblePreferences } from "./flexible-booking";
 
-type View = "book" | "reservations" | "scheduled";
+type View = "book" | "reservations" | "scheduled" | "notifications";
 type Recurrence = "once" | "daily" | "weekdays" | "weekly";
 type ScheduleWindow = { day_of_week: number; is_open: boolean; open_time: string; close_time: string };
 type AmenityType = {
@@ -222,14 +222,20 @@ function Login({ onSuccess, serviceOffline }: { onSuccess: (name?: string) => vo
         <div className="field"><label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" required /></div>
         {needsOccupant && <div className="field"><label htmlFor="occupant_id">Occupant ID</label><input id="occupant_id" name="occupant_id" inputMode="numeric" pattern="[0-9]+" required /><small>You can find this number in the URL when viewing a reservation on my.tfc.com.</small></div>}
         <button className="primary-button" disabled={busy || serviceOffline}>{busy ? "Signing in…" : serviceOffline ? "Service offline" : "Continue"}</button>
-        <div className="privacy-note">Your password is not stored in this browser.</div>
+        <div className="privacy-note">Your password is not stored in this browser. <a href={appPath("/privacy")}>Privacy</a></div>
       </form>
     </section>
   </main>;
 }
 
 function Dashboard({ displayName, onSignOut }: { displayName: string; onSignOut: () => void }) {
-  const [view, setView] = useState<View>("book");
+  const [calendarResult] = useState(() => new URLSearchParams(window.location.search).get("calendar"));
+  const [view, setView] = useState<View>(() => new URLSearchParams(window.location.search).has("calendar") ? "notifications" : "book");
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("calendar")) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
   const [types, setTypes] = useState<AmenityType[]>([]);
   const [upcoming, setUpcoming] = useState<Reservation[]>([]);
   const [past, setPast] = useState<Reservation[]>([]);
@@ -268,7 +274,7 @@ function Dashboard({ displayName, onSignOut }: { displayName: string; onSignOut:
   }, [refresh]);
 
   async function signOut() { await fetch(appPath("/api/session"), { method: "DELETE" }); onSignOut(); }
-  const nav = [{ id: "book" as const, symbol: "＋", label: "Book an amenity" }, { id: "reservations" as const, symbol: "◷", label: "My reservations" }, { id: "scheduled" as const, symbol: "◇", label: "Auto-book queue" }];
+  const nav = [{ id: "book" as const, symbol: "＋", label: "Book an amenity" }, { id: "reservations" as const, symbol: "◷", label: "My reservations" }, { id: "scheduled" as const, symbol: "◇", label: "Auto-book queue" }, { id: "notifications" as const, symbol: "✉", label: "Notifications" }];
 
   return <div className="app-frame">
     <aside className="sidebar">
@@ -283,9 +289,92 @@ function Dashboard({ displayName, onSignOut }: { displayName: string; onSignOut:
         {view === "book" && <BookView types={types} upcoming={upcoming} scheduled={scheduled} loading={loading} onBooked={async (text) => { setMessage({ text }); await refresh(); }} />}
         {view === "reservations" && <ReservationsView upcoming={upcoming} past={past} loading={loading} onCancel={async (id) => { await api(`cancel?id=${id}`, { method: "POST" }); setMessage({ text: "Reservation cancelled." }); await refresh(); }} />}
         {view === "scheduled" && <ScheduledView items={scheduled} types={types} amenityLabels={amenityLabels} loading={loading} onUpdated={refresh} onCancel={async (id, scope) => { await api(`cancel-scheduled?id=${id}${scope === "series" ? "&scope=series" : ""}`, { method: "POST" }); setMessage({ text: scope === "series" ? "Remaining series bookings removed." : "Auto-booking removed." }); await refresh(); }} />}
+        {view === "notifications" && <NotificationsView calendarError={calendarResult === "error"} />}
       </div>
     </section>
     <nav className="mobile-nav" aria-label="Mobile navigation">{nav.map((item) => <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => setView(item.id)}>{item.symbol}<br />{item.label.replace(" an amenity", "")}</button>)}</nav>
+  </div>;
+}
+
+type NotificationSettings = { email_enabled: boolean; email_address: string | null; email_available: boolean; google_connected: boolean; google_calendar_id: string | null };
+type GoogleCalendar = { id: string; summary: string };
+
+function NotificationsView({ calendarError }: { calendarError: boolean }) {
+  const [settings, setSettings] = useState<NotificationSettings | null>(null);
+  const [calendars, setCalendars] = useState<GoogleCalendar[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(calendarError ? "Google Calendar could not be connected. Please try again." : "");
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([api("notifications/settings"), api("notifications/google/calendars").catch(() => ({ calendars: [] }))])
+      .then(([nextSettings, nextCalendars]) => { if (active) { setSettings(nextSettings); setCalendars(nextCalendars.calendars || []); } })
+      .catch((e) => { if (active) setError(e instanceof Error ? e.message : "Could not load notification settings"); });
+    return () => { active = false; };
+  }, []);
+
+  async function changeEmail(enabled: boolean) {
+    const previous = settings;
+    setSettings((current) => current && { ...current, email_enabled: enabled });
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const next = await api("notifications/settings", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email_enabled: enabled }) });
+      setSettings((current) => current && { ...current, ...next });
+      setMessage(enabled ? "Email notifications enabled." : "Email notifications disabled.");
+    } catch (e) { setSettings(previous); setError(e instanceof Error ? e.message : "Could not save email preference"); }
+    finally { setBusy(false); }
+  }
+
+  async function connectGoogle() {
+    setBusy(true); setError("");
+    try {
+      const result = await api("notifications/google/start", { method: "POST" });
+      window.location.assign(result.url);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not connect Google Calendar"); setBusy(false); }
+  }
+
+  async function chooseCalendar(id: string) {
+    if (!id) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      await api("notifications/google/calendar", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ calendar_id: id }) });
+      setSettings((current) => current && { ...current, google_calendar_id: id });
+      setMessage("Calendar selected. Your upcoming reservations will be added automatically.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not choose calendar"); }
+    finally { setBusy(false); }
+  }
+
+  async function disconnectGoogle() {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      await api("notifications/google/disconnect", { method: "POST" });
+      setSettings((current) => current && { ...current, google_connected: false, google_calendar_id: null });
+      setCalendars([]);
+      setMessage("Google Calendar disconnected. Events already added remain in your calendar.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not disconnect Google Calendar"); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="card notification-settings">
+    <h1 className="card-title">Booking notifications</h1>
+    <p>Choose how to hear about confirmed bookings and cancellations, including auto-bookings.</p>
+    {error && <div className="notice error" role="alert">{error}</div>}
+    {message && <div className="notice" role="status">{message}</div>}
+    {!settings ? <p>Loading settings…</p> : <>
+      <div className="field"><label htmlFor="email-notifications">Email</label>
+        <label><input id="email-notifications" type="checkbox" checked={settings.email_enabled} disabled={busy || !settings.email_available} onChange={(e) => void changeEmail(e.target.checked)} /> Send booking and cancellation emails</label>
+        <small>{settings.email_available ? `${settings.email_address ? `To ${settings.email_address}` : "Uses your TFC login email address."} Current upcoming bookings may receive a confirmation when you first opt in.` : "Email notifications are being set up."}</small>
+      </div>
+      <div className="field"><label>Google Calendar</label>
+        {!settings.google_connected ? <button className="quiet-button" disabled={busy} onClick={() => void connectGoogle()}>Connect Google Calendar</button> : <>
+          {settings.google_calendar_id ? <p>Connected to {calendars.find((item) => item.id === settings.google_calendar_id)?.summary || "your selected calendar"}.</p> : <><small>Choose the calendar where TFC events should appear.</small><select aria-label="Google calendar" value="" disabled={busy} onChange={(e) => void chooseCalendar(e.target.value)}><option value="">Choose a calendar</option>{calendars.map((item) => <option key={item.id} value={item.id}>{item.summary}</option>)}</select></>}
+          <button className="quiet-button" disabled={busy} onClick={() => void disconnectGoogle()}>Disconnect Google Calendar</button>
+        </>}
+        <small>You control which calendar TFC can update. Existing events remain if you disconnect.</small>
+      </div>
+      <p><a href={appPath("/privacy")}>How booking and calendar data is used</a></p>
+    </>}
   </div>;
 }
 

@@ -51,6 +51,12 @@ button { color: inherit; }
 .field input, .field select { width: 100%; min-height: 47px; padding: 0 13px; border: 1px solid #d9d9de; border-radius: 10px; background: #fff; outline: none; transition: .15s; }
 .field input:focus, .field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(101,88,232,.12); }
 .field small { color: var(--muted); line-height: 1.45; }
+.notification-settings { max-width: 580px; padding: 22px; }
+.notification-settings .field { margin-top: 24px; }
+.notification-settings .field input[type="checkbox"] { width: auto; min-height: 0; margin-right: 8px; vertical-align: middle; }
+.notification-settings .field .quiet-button { justify-self: start; font-size: 12px; }
+.privacy-page { max-width: 760px; margin: 48px auto; padding: 0 24px 48px; line-height: 1.65; }
+.privacy-page h2 { margin-top: 28px; }
 .primary-button { min-height: 47px; padding: 0 20px; border: 0; border-radius: 10px; background: var(--accent); color: white; font-weight: 650; cursor: pointer; transition: .15s; }
 .login-card .primary-button { width: 100%; }
 .primary-button:hover { background: var(--accent-dark); transform: translateY(-1px); }
@@ -231,7 +237,7 @@ button { color: inherit; }
   .sidebar { display: none; }
   .booking-layout { grid-template-columns: 1fr; }
   .amenity-list { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .mobile-nav { position: fixed; z-index: 30; left: 12px; right: 12px; bottom: 10px; display: grid; grid-template-columns: repeat(3,1fr); padding: 6px; border: 1px solid #e7e7ea; border-radius: 14px; background: rgba(255,255,255,.94); box-shadow: 0 10px 32px rgba(28,28,33,.14); backdrop-filter: blur(14px); }
+  .mobile-nav { position: fixed; z-index: 30; left: 12px; right: 12px; bottom: 10px; display: grid; grid-template-columns: repeat(4,1fr); padding: 6px; border: 1px solid #e7e7ea; border-radius: 14px; background: rgba(255,255,255,.94); box-shadow: 0 10px 32px rgba(28,28,33,.14); backdrop-filter: blur(14px); }
   .mobile-nav button { padding: 8px 4px; border: 0; background: transparent; color: var(--muted); font-size: 10px; }
   .mobile-nav button.active { color: var(--accent-dark); font-weight: 650; }
 }

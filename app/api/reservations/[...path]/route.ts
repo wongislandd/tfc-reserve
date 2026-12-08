@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
 const COOKIE = "tfc-reservation-session";
-const allowed = new Set(["amenity-types", "reservations/upcoming", "reservations/past", "reservations/scheduled", "schedule", "club-amenities", "book", "cancel", "schedule-auto-book", "cancel-scheduled", "update-monitor", "preferences"]);
+const allowed = new Set(["amenity-types", "reservations/upcoming", "reservations/past", "reservations/scheduled", "schedule", "club-amenities", "book", "cancel", "schedule-auto-book", "cancel-scheduled", "update-monitor", "preferences", "notifications/settings", "notifications/google/start", "notifications/google/calendars", "notifications/google/calendar", "notifications/google/disconnect"]);
 const apiBase = () => {
   const configured = process.env.TFC_RESERVE_API_BASE_URL
     || process.env.RESERVATION_API_BASE_URL;
@@ -19,7 +19,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const deviceId = jar.get(COOKIE)?.value;
   if (!deviceId) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
   try {
-    const target = new URL(`${apiBase()}/${path}`);
+    const base = path.startsWith("notifications/") ? apiBase().replace(/tfc-reserve-amenities$/, "tfc-reserve-notifications") : apiBase();
+    const target = new URL(`${base}/${path.replace(/^notifications\//, "")}`);
     request.nextUrl.searchParams.forEach((value, key) => target.searchParams.set(key, value));
     const headers: Record<string, string> = { "x-tfc-device-id": deviceId };
     const contentType = request.headers.get("content-type");
