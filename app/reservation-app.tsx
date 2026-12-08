@@ -358,12 +358,12 @@ function NotificationsView({ calendarError }: { calendarError: boolean }) {
 
   return <div className="card notification-settings">
     <h1 className="card-title">Booking notifications</h1>
-    <p>Choose how to hear about confirmed bookings and cancellations, including auto-bookings.</p>
+    <p>Choose how to hear about confirmed bookings, day-of reminders, and cancellations, including auto-bookings.</p>
     {error && <div className="notice error" role="alert">{error}</div>}
     {message && <div className="notice" role="status">{message}</div>}
     {!settings ? <p>Loading settings…</p> : <>
       <div className="field"><label htmlFor="email-notifications">Email</label>
-        <label><input id="email-notifications" type="checkbox" checked={settings.email_enabled} disabled={busy || !settings.email_available} onChange={(e) => void changeEmail(e.target.checked)} /> Send booking and cancellation emails</label>
+        <label><input id="email-notifications" type="checkbox" checked={settings.email_enabled} disabled={busy || !settings.email_available} onChange={(e) => void changeEmail(e.target.checked)} /> Send booking, day-of reminder, and cancellation emails</label>
         <small>{settings.email_available ? `${settings.email_address ? `To ${settings.email_address}` : "Uses your TFC login email address."} Current upcoming bookings may receive a confirmation when you first opt in.` : "Email notifications are being set up."}</small>
       </div>
       <div className="field"><label>Google Calendar</label>

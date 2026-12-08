@@ -20,7 +20,7 @@ test("residents can opt into email and choose a writable calendar", async ({ pag
   });
   await page.goto(process.env.TFC_BROWSER_BASE_PATH || "/");
   await page.getByRole("button", { name: /Notifications/ }).click();
-  await page.getByRole("checkbox", { name: /Send booking and cancellation emails/ }).check();
+  await page.getByRole("checkbox", { name: /Send booking, day-of reminder, and cancellation emails/ }).check();
   await expect(page.getByText("Email notifications enabled.")).toBeVisible();
   await page.getByRole("combobox", { name: "Google calendar" }).selectOption("shared");
   await expect(page.getByText("Connected to Chris & Izan Calendar.")).toBeVisible();

@@ -10,7 +10,7 @@ export default function Privacy() {
     <h2>Information we use</h2>
     <p>When you sign in, we use your TFC portal credentials to access your account and bookings. The service stores session tokens and, when needed for automatic bookings, an encrypted copy of your password. It stores your booking requests, reservation details, and notification preferences.</p>
     <h2>Email notifications</h2>
-    <p>If you opt in, we use your TFC login email address to send booking and cancellation details through Resend. You can turn these emails off in Notifications.</p>
+    <p>If you opt in, we use your TFC login email address to send booking confirmations, day-of reminders, and cancellation details through Resend. You can turn these emails off in Notifications.</p>
     <h2>Google Calendar</h2>
     <p>If you connect Google Calendar, you choose a calendar where TFC Amenities creates events for your confirmed reservations and removes those events after cancellations. We request access to your calendar list so you can choose a calendar, and event access to manage those reservation events. We store an encrypted Google authorization token to keep events current. We do not use your Google Calendar data for advertising or sell it. Our use of Google user data follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</p>
     <p>You can disconnect Google Calendar in Notifications. This deletes the stored authorization token. Events already added to your calendar remain there.</p>
